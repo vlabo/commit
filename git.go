@@ -19,6 +19,17 @@ func StagedDiff(maxLines int) (string, error) {
 	return truncateLines(out, maxLines), nil
 }
 
+// GitStatus returns a summary of staged, unstaged, and untracked files.
+func GitStatus() (string, error) {
+	// Get git status in short format
+	// Colors will be applied automatically if git's color config is enabled
+	out, err := run("git", "status", "-s")
+	if err != nil {
+		return "", fmt.Errorf("git status: %w", err)
+	}
+	return out, nil
+}
+
 // RecentCommits returns the last n commit messages for style reference.
 func RecentCommits(n int) (string, error) {
 	out, err := run("git", "log", fmt.Sprintf("--max-count=%d", n), "--pretty=format:%s")

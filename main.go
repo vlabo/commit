@@ -56,7 +56,18 @@ func runApp() error {
 	if !IsRepo() {
 		return fmt.Errorf("not inside a git repository")
 	}
+	// --- Generate ---
+	fmt.Fprintln(os.Stderr, "Generating commit message...")
 
+	// Show git status before opening editor
+	fmt.Fprintln(os.Stderr, "\nGit status:")
+	status, err := GitStatus()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, status)
+
+	// Show the diff with syntax highlighting in editor
 	diff, err := StagedDiff(cfg.MaxDiffLines)
 	if err != nil {
 		return err
@@ -92,7 +103,7 @@ func runApp() error {
 	// --- Open editor for review ---
 	fmt.Fprintf(os.Stderr, "Opening %s for review...\n", cfg.Editor)
 
-	edited, err := OpenWithMessage(cfg.Editor, msg)
+	edited, err := OpenWithStatusAndMessage(cfg.Editor, msg, status, diff)
 	if err != nil {
 		return err
 	}

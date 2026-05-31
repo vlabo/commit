@@ -40,6 +40,58 @@ func OpenWithMessage(editorCmd, msg string) (string, error) {
 	return stripComments(string(result)), nil
 }
 
+// OpenWithStatusAndMessage opens the editor with git status, diff, and the generated message.
+// The file is formatted to trigger syntax highlighting in most editors.
+func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, error) {
+	// Use .md extension so the editor recognizes it as markdown and applies syntax highlighting
+	tmp, err := os.CreateTemp("", "commit-gen-*.md")
+	if err != nil {
+		return "", fmt.Errorf("creating temp file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+
+	// Build content with markdown formatting for syntax highlighting
+	var content strings.Builder
+
+	// Add git status section (will be highlighted as plain text or shell in markdown)
+	content.WriteString("## Git Status\n\n")
+	content.WriteString("```\n")
+	content.WriteString(status)
+	content.WriteString("\n```\n\n")
+
+	// Add diff section with diff syntax highlighting
+	content.WriteString("## Staged Changes\n\n")
+	content.WriteString("```diff\n")
+	content.WriteString(diff)
+	content.WriteString("\n```\n\n")
+
+	// Add the commit message section - this is what will be extracted
+	content.WriteString("## Commit Message\n\n")
+	content.WriteString(msg)
+	content.WriteString("\n")
+
+	// Add comment footer for git compatibility
+	comment := buildCommentHeader()
+	content.WriteString(comment)
+
+	if _, err := tmp.WriteString(content.String()); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("writing temp file: %w", err)
+	}
+	tmp.Close()
+
+	if err := openEditor(editorCmd, tmp.Name()); err != nil {
+		return "", err
+	}
+
+	result, err := os.ReadFile(tmp.Name())
+	if err != nil {
+		return "", fmt.Errorf("reading edited file: %w", err)
+	}
+
+	return stripMarkdownSections(string(result)), nil
+}
+
 func buildCommentHeader() string {
 	lines := []string{
 		"",
@@ -93,6 +145,42 @@ func stripComments(s string) string {
 			kept = append(kept, line)
 		}
 	}
+	// Trim trailing blank lines
+	result := strings.TrimRight(strings.Join(kept, "\n"), "\n ")
+	return result
+}
+
+// stripMarkdownSections extracts just the commit message from the markdown file.
+// It removes the git status and diff sections, keeping only the message part.
+func stripMarkdownSections(s string) string {
+	// Split into lines
+	lines := strings.Split(s, "\n")
+
+	// Find the "## Commit Message" section
+	var startIdx int = -1
+	for i, line := range lines {
+		if strings.Contains(line, "## Commit Message") {
+			startIdx = i + 1
+			break
+		}
+	}
+
+	if startIdx == -1 || startIdx >= len(lines) {
+		// If we can't find the marker, fall back to stripComments
+		return stripComments(s)
+	}
+
+	// Collect lines until we hit the comment section
+	var kept []string
+	for i := startIdx; i < len(lines); i++ {
+		line := lines[i]
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "##") {
+			break
+		}
+		kept = append(kept, line)
+	}
+
 	// Trim trailing blank lines
 	result := strings.TrimRight(strings.Join(kept, "\n"), "\n ")
 	return result
