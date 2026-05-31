@@ -120,11 +120,11 @@ func runApp() error {
 
 	// --- Confirm ---
 	fmt.Fprintf(os.Stderr, "\nCommit message:\n\n%s\n\n", edited)
-	fmt.Fprint(os.Stderr, "Commit with this message? [y/N] ")
+	fmt.Fprint(os.Stderr, "Commit with this message? [Y/n] ")
 	reader := bufio.NewReader(os.Stdin)
 	answer, _ := reader.ReadString('\n')
 	answer = strings.TrimSpace(strings.ToLower(answer))
-	if answer != "y" && answer != "yes" {
+	if answer == "n" || answer == "no" {
 		fmt.Fprintln(os.Stderr, "Aborted.")
 		return nil
 	}
