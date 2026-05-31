@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"os"
@@ -56,8 +57,6 @@ func runApp() error {
 	if !IsRepo() {
 		return fmt.Errorf("not inside a git repository")
 	}
-	// --- Generate ---
-	fmt.Fprintln(os.Stderr, "Generating commit message...")
 
 	// Show git status before opening editor
 	fmt.Fprintln(os.Stderr, "\nGit status:")
@@ -111,6 +110,17 @@ func runApp() error {
 	edited = strings.TrimSpace(edited)
 	if edited == "" {
 		return fmt.Errorf("commit message is empty — aborting")
+	}
+
+	// --- Confirm ---
+	fmt.Fprintf(os.Stderr, "\nCommit message:\n\n%s\n\n", edited)
+	fmt.Fprint(os.Stderr, "Commit with this message? [y/N] ")
+	reader := bufio.NewReader(os.Stdin)
+	answer, _ := reader.ReadString('\n')
+	answer = strings.TrimSpace(strings.ToLower(answer))
+	if answer != "y" && answer != "yes" {
+		fmt.Fprintln(os.Stderr, "Aborted.")
+		return nil
 	}
 
 	// Write the message to a temp file for git commit

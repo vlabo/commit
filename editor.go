@@ -137,25 +137,30 @@ func parseGitStatus(status string) statusSections {
 			continue
 		}
 
-		// Check for section headers
-		if strings.HasPrefix(trimmed, "# On branch ") {
-			branch = strings.TrimPrefix(trimmed, "# On branch ")
+		// Check for section headers (plain git status output, no '#' prefix)
+		if strings.HasPrefix(trimmed, "On branch ") {
+			branch = strings.TrimPrefix(trimmed, "On branch ")
 			currentSection = ""
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "# Changes to be committed:") {
+		if strings.HasPrefix(trimmed, "Changes to be committed:") {
 			currentSection = "staged"
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "# Changes not staged for commit:") {
+		if strings.HasPrefix(trimmed, "Changes not staged for commit:") {
 			currentSection = "unstaged"
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "# Untracked files:") {
+		if strings.HasPrefix(trimmed, "Untracked files:") {
 			currentSection = "untracked"
+			continue
+		}
+
+		// Skip git's own hint lines like "(use "git add"...)"
+		if strings.HasPrefix(trimmed, "(use \"git") {
 			continue
 		}
 
