@@ -102,8 +102,26 @@ func runApp() error {
 		return fmt.Errorf("commit message is empty — aborting")
 	}
 
-	// Print the final message so it can be piped to `git commit -F -`
-	fmt.Println(edited)
+	// Write the message to a temp file for git commit
+	tmp, err := os.CreateTemp("", "commit-msg-*.txt")
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+
+	if _, err := tmp.WriteString(edited); err != nil {
+		tmp.Close()
+		return fmt.Errorf("writing temp file: %w", err)
+	}
+	tmp.Close()
+
+	// Run git commit with the message file
+	fmt.Fprintf(os.Stderr, "Running git commit with message...\n")
+	_, err = run("git", "commit", "-F", tmp.Name())
+	if err != nil {
+		return fmt.Errorf("git commit failed: %w", err)
+	}
+
 	return nil
 }
 
@@ -118,13 +136,15 @@ Flags:
 	flag.PrintDefaults()
 	fmt.Fprintln(os.Stderr, `
 Examples:
-  # Generate, review in helix, then commit:
+  # Generate, review in editor, then commit automatically:
   git add .
-  git commit -F <(commit-gen)          # Linux/macOS
-  commit-gen | git commit -F -         # Windows (PowerShell)
+  commit-gen
 
-  # Skip editor, print message only:
+  # Skip editor, commit with generated message:
   commit-gen --no-edit
+
+  # Preview message without committing:
+  commit-gen --dry-run
 
   # Override editor for this run:
   commit-gen --editor "code --wait"
