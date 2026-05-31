@@ -9,48 +9,22 @@ import (
 	"strings"
 )
 
-// OpenWithMessage writes msg to a temp file, opens the editor, and returns
-// the (possibly edited) content. The temp file is cleaned up automatically.
-func OpenWithMessage(editorCmd, msg string) (string, error) {
-	// Write the message to a temp file with a .txt extension so editors
-	// apply syntax highlighting / git commit conventions if configured.
-	tmp, err := os.CreateTemp("", "commit-gen-*.txt")
-	if err != nil {
-		return "", fmt.Errorf("creating temp file: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-
-	comment := buildCommentHeader()
-	content := msg + "\n" + comment
-
-	if _, err := tmp.WriteString(content); err != nil {
-		tmp.Close()
-		return "", fmt.Errorf("writing temp file: %w", err)
-	}
-	tmp.Close()
-
-	if err := openEditor(editorCmd, tmp.Name()); err != nil {
-		return "", err
-	}
-
-	result, err := os.ReadFile(tmp.Name())
-	if err != nil {
-		return "", fmt.Errorf("reading edited file: %w", err)
-	}
-
-	return stripComments(string(result)), nil
-}
-
 // OpenWithStatusAndMessage opens the editor with git status, diff summary, and the generated message.
 // The file is formatted like a git commit buffer for natural syntax highlighting.
 func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, error) {
-	// Create file with exact name COMMIT_EDITMSG for editor syntax highlighting
-	tmpPath := filepath.Join(os.TempDir(), "COMMIT_EDITMSG")
+	// Create a unique temp directory to avoid collisions between concurrent runs,
+	// then use the fixed filename COMMIT_EDITMSG for editor syntax highlighting.
+	tmpDir, err := os.MkdirTemp("", "commit-gen-*")
+	if err != nil {
+		return "", fmt.Errorf("creating temp dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	tmpPath := filepath.Join(tmpDir, "COMMIT_EDITMSG")
 	tmp, err := os.Create(tmpPath)
 	if err != nil {
 		return "", fmt.Errorf("creating temp file: %w", err)
 	}
-	defer os.Remove(tmpPath)
 
 	// Build content like git's default editor buffer
 	var content strings.Builder
@@ -121,77 +95,126 @@ type statusSections struct {
 	untracked string
 }
 
-// parseGitStatus splits the status output into sections
+// porcelainStatus is one entry from git status --porcelain=v2
+type porcelainStatus struct {
+	code string // XY two-char status code
+	path string // file path
+}
+
+// parseGitStatus parses porcelain v2 output (from `git status --porcelain=v2 --branch`).
+// Format reference: https://git-scm.com/docs/git-status#_porcelain_format_version_2
 func parseGitStatus(status string) statusSections {
 	var result statusSections
-	lines := strings.Split(status, "\n")
+	var staged, unstaged, untracked []porcelainStatus
 
-	var currentSection string
-	var branch string
-	var staged, unstaged, untracked strings.Builder
-
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
+	for _, line := range strings.Split(status, "\n") {
+		if line == "" {
 			continue
 		}
 
-		// Check for section headers (plain git status output, no '#' prefix)
-		if strings.HasPrefix(trimmed, "On branch ") {
-			branch = strings.TrimPrefix(trimmed, "On branch ")
-			currentSection = ""
+		// Branch header lines: "# branch.head <ref>"
+		if strings.HasPrefix(line, "# branch.head ") {
+			result.branch = strings.TrimPrefix(line, "# branch.head ")
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "Changes to be committed:") {
-			currentSection = "staged"
-			continue
-		}
-
-		if strings.HasPrefix(trimmed, "Changes not staged for commit:") {
-			currentSection = "unstaged"
-			continue
-		}
-
-		if strings.HasPrefix(trimmed, "Untracked files:") {
-			currentSection = "untracked"
-			continue
-		}
-
-		// Skip git's own hint lines like "(use "git add"...)"
-		if strings.HasPrefix(trimmed, "(use \"git") {
-			continue
-		}
-
-		// Add line to appropriate section
-		switch currentSection {
-		case "staged":
-			if staged.Len() > 0 {
-				staged.WriteString("\n")
+		// Ordinary changed entries: "1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>"
+		if strings.HasPrefix(line, "1 ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 9 {
+				code := fields[1]
+				path := fields[8]
+				// First char of XY = index (staged), second = working tree (unstaged)
+				if code[0] != '.' {
+					staged = append(staged, porcelainStatus{string(code[0]), path})
+				}
+				if code[1] != '.' {
+					unstaged = append(unstaged, porcelainStatus{string(code[1]), path})
+				}
 			}
-			staged.WriteString("# ")
-			staged.WriteString(line)
-		case "unstaged":
-			if unstaged.Len() > 0 {
-				unstaged.WriteString("\n")
+			continue
+		}
+
+		// Renamed/copied entries: "2 <XY> <sub> ... <path>\t<origPath>"
+		if strings.HasPrefix(line, "2 ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 10 {
+				code := fields[1]
+				// path and origPath may be separated by tab; fields[9] is path, rest is origPath
+				path := fields[9]
+				if code[0] != '.' {
+					staged = append(staged, porcelainStatus{string(code[0]), path})
+				}
+				if code[1] != '.' {
+					unstaged = append(unstaged, porcelainStatus{string(code[1]), path})
+				}
 			}
-			unstaged.WriteString("# ")
-			unstaged.WriteString(line)
-		case "untracked":
-			if untracked.Len() > 0 {
-				untracked.WriteString("\n")
+			continue
+		}
+
+		// Unmerged entries: "u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>"
+		if strings.HasPrefix(line, "u ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 11 {
+				staged = append(staged, porcelainStatus{"U", fields[10]})
 			}
-			untracked.WriteString("# ")
-			untracked.WriteString(line)
+			continue
+		}
+
+		// Untracked files: "? <path>"
+		if strings.HasPrefix(line, "? ") {
+			path := line[2:]
+			untracked = append(untracked, porcelainStatus{"?", path})
+			continue
 		}
 	}
 
-	result.branch = branch
-	result.staged = staged.String()
-	result.unstaged = unstaged.String()
-	result.untracked = untracked.String()
+	result.staged = formatPorcelainEntries(staged)
+	result.unstaged = formatPorcelainEntries(unstaged)
+	result.untracked = formatPorcelainEntries(untracked)
 
 	return result
+}
+
+// porcelainLabel maps a single porcelain XY character to a human-readable label.
+func porcelainLabel(c string) string {
+	switch c {
+	case "M":
+		return "modified"
+	case "A":
+		return "new file"
+	case "D":
+		return "deleted"
+	case "R":
+		return "renamed"
+	case "C":
+		return "copied"
+	case "T":
+		return "typechange"
+	case "U":
+		return "unmerged"
+	case "?":
+		return "untracked"
+	default:
+		return c
+	}
+}
+
+func formatPorcelainEntries(entries []porcelainStatus) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("# \t")
+		b.WriteString(porcelainLabel(e.code))
+		b.WriteString(":   ")
+		b.WriteString(e.path)
+	}
+	return b.String()
 }
 
 // stripGitComments removes lines starting with '#' and extracts the commit message.
@@ -212,19 +235,6 @@ func stripGitComments(s string) string {
 	// Trim trailing blank lines
 	result := strings.TrimRight(strings.Join(kept, "\n"), "\n ")
 	return result
-}
-
-func buildCommentHeader() string {
-	lines := []string{
-		"",
-		"# ------------------------------------",
-		"# Generated by commit-gen.",
-		"# Edit the message above, then save and close the editor.",
-		"# Lines starting with '#' are ignored.",
-		"# An empty message aborts the commit.",
-		"# ------------------------------------",
-	}
-	return strings.Join(lines, "\n")
 }
 
 func openEditor(editorCmd, path string) error {
@@ -259,62 +269,4 @@ func openEditor(editorCmd, path string) error {
 	return nil
 }
 
-func stripComments(s string) string {
-	var kept []string
-	for _, line := range strings.Split(s, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "#") {
-			kept = append(kept, line)
-		}
-	}
-	// Trim trailing blank lines
-	result := strings.TrimRight(strings.Join(kept, "\n"), "\n ")
-	return result
-}
 
-// stripMarkdownSections extracts just the commit message from the markdown file.
-// It removes the git status and diff sections, keeping only the message part.
-func stripMarkdownSections(s string) string {
-	// Split into lines
-	lines := strings.Split(s, "\n")
-
-	// Find the "## Commit Message" section
-	var startIdx int = -1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "## Commit Message" {
-			startIdx = i + 1
-			break
-		}
-	}
-
-	if startIdx == -1 || startIdx >= len(lines) {
-		// If we can't find the marker, fall back to stripComments
-		return stripComments(s)
-	}
-
-	// Skip any blank lines after the header
-	for startIdx < len(lines) && strings.TrimSpace(lines[startIdx]) == "" {
-		startIdx++
-	}
-
-	// Collect lines until we hit the comment section or another section header
-	var kept []string
-	for i := startIdx; i < len(lines); i++ {
-		line := lines[i]
-		trimmed := strings.TrimSpace(line)
-		// Stop at comment lines (starting with #) or section headers (starting with ##)
-		if strings.HasPrefix(trimmed, "##") {
-			// This is a section header
-			break
-		}
-		if strings.HasPrefix(trimmed, "#") {
-			// This is a comment line
-			break
-		}
-		kept = append(kept, line)
-	}
-
-	// Trim trailing blank lines
-	result := strings.TrimRight(strings.Join(kept, "\n"), "\n ")
-	return result
-}

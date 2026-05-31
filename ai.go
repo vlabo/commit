@@ -81,9 +81,14 @@ func (c *Client) Complete(system, user string) (string, error) {
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	// Cap response size at 10 MB to prevent OOM from misbehaving endpoints.
+	const maxResponseBytes = 10 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("reading response: %w", err)
+	}
+	if len(raw) > maxResponseBytes {
+		return "", fmt.Errorf("response exceeds %d MB limit", maxResponseBytes>>20)
 	}
 
 	if resp.StatusCode != 200 {

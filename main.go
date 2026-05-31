@@ -60,11 +60,17 @@ func runApp() error {
 
 	// Show git status before opening editor
 	fmt.Fprintln(os.Stderr, "\nGit status:")
-	status, err := GitStatus()
+	statusHuman, err := GitStatus()
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, status)
+	fmt.Fprintln(os.Stderr, statusHuman)
+
+	// Fetch porcelain status for reliable parsing
+	statusPorcelain, err := GitStatusPorcelain()
+	if err != nil {
+		return err
+	}
 
 	// Show the diff with syntax highlighting in editor
 	diff, err := StagedDiff(cfg.MaxDiffLines)
@@ -102,7 +108,7 @@ func runApp() error {
 	// --- Open editor for review ---
 	fmt.Fprintf(os.Stderr, "Opening %s for review...\n", cfg.Editor)
 
-	edited, err := OpenWithStatusAndMessage(cfg.Editor, msg, status, diff)
+	edited, err := OpenWithStatusAndMessage(cfg.Editor, msg, statusPorcelain, diff)
 	if err != nil {
 		return err
 	}

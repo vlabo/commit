@@ -19,11 +19,19 @@ func StagedDiff(maxLines int) (string, error) {
 	return truncateLines(out, maxLines), nil
 }
 
-// GitStatus returns a summary of staged, unstaged, and untracked files.
+// GitStatus returns human-readable git status for display.
 func GitStatus() (string, error) {
-	// Get git status in verbose format for better parsing
-	// This includes branch info and section headers
 	out, err := run("git", "status")
+	if err != nil {
+		return "", fmt.Errorf("git status: %w", err)
+	}
+	return out, nil
+}
+
+// GitStatusPorcelain returns the locale-independent, machine-parseable
+// porcelain v2 status output with branch info.
+func GitStatusPorcelain() (string, error) {
+	out, err := run("git", "status", "--porcelain=v2", "--branch")
 	if err != nil {
 		return "", fmt.Errorf("git status: %w", err)
 	}
