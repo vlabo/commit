@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -43,12 +44,13 @@ func OpenWithMessage(editorCmd, msg string) (string, error) {
 // OpenWithStatusAndMessage opens the editor with git status, diff summary, and the generated message.
 // The file is formatted like a git commit buffer for natural syntax highlighting.
 func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, error) {
-	// Create file named COMMIT_EDITMSG for git compatibility
-	tmp, err := os.CreateTemp("", "COMMIT_EDITMSG")
+	// Create file with exact name COMMIT_EDITMSG for editor syntax highlighting
+	tmpPath := filepath.Join(os.TempDir(), "COMMIT_EDITMSG")
+	tmp, err := os.Create(tmpPath)
 	if err != nil {
 		return "", fmt.Errorf("creating temp file: %w", err)
 	}
-	defer os.Remove(tmp.Name())
+	defer os.Remove(tmpPath)
 
 	// Build content like git's default editor buffer
 	var content strings.Builder
@@ -99,14 +101,11 @@ func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, erro
 	}
 	tmp.Close()
 
-	if err := openEditor(editorCmd, tmp.Name()); err != nil {
+	if err := openEditor(editorCmd, tmpPath); err != nil {
 		return "", err
 	}
 
-	// Print confirmation
-	fmt.Println("✓ Editor closed. Processing your changes...")
-
-	result, err := os.ReadFile(tmp.Name())
+	result, err := os.ReadFile(tmpPath)
 	if err != nil {
 		return "", fmt.Errorf("reading edited file: %w", err)
 	}
