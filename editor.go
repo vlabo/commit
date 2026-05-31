@@ -40,64 +40,58 @@ func OpenWithMessage(editorCmd, msg string) (string, error) {
 	return stripComments(string(result)), nil
 }
 
-// OpenWithStatusAndMessage opens the editor with git status, diff, and the generated message.
+// OpenWithStatusAndMessage opens the editor with git status, diff summary, and the generated message.
 // The file is formatted like a git commit buffer for natural syntax highlighting.
 func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, error) {
-	// Use .txt extension - helix and other editors will detect git commit format
-	tmp, err := os.CreateTemp("", "commit-gen-*.txt")
+	// Create file named COMMIT_EDITMSG for git compatibility
+	tmp, err := os.CreateTemp("", "COMMIT_EDITMSG")
 	if err != nil {
 		return "", fmt.Errorf("creating temp file: %w", err)
 	}
 	defer os.Remove(tmp.Name())
 
-	// Build content similar to git commit's default editor buffer
+	// Build content like git's default editor buffer
 	var content strings.Builder
 
-	// Add header
+	// Add the commit message FIRST (this is what the user edits)
+	content.WriteString(msg)
+	content.WriteString("\n\n")
+
+	// Add header comment matching git's native format
 	content.WriteString("# Please enter the commit message for your changes. Lines starting\n")
 	content.WriteString("# with '#' will be ignored, and an empty message aborts the commit.\n")
 	content.WriteString("#\n")
 
-	// Add git status section as comments
-	content.WriteString("# On branch master\n")
-	content.WriteString("# Changes to be committed:\n")
-	// Parse status and format as git does
-	statusLines := strings.Split(status, "\n")
-	for _, line := range statusLines {
-		if strings.TrimSpace(line) != "" {
-			content.WriteString("# ")
-			content.WriteString(line)
-			content.WriteString("\n")
-		}
-	}
-	content.WriteString("#\n")
+	// Parse status into sections
+	parsed := parseGitStatus(status)
 
-	// Add diff section as comments (optional - can be large)
-	content.WriteString("# Changes to be committed:\n")
-	content.WriteString("#\n")
-	// Add a truncated version of the diff to avoid making the file too large
-	lines := strings.Split(diff, "\n")
-	maxDiffLines := 30 // Show first 30 lines of diff as comments
-	for i, line := range lines {
-		if i >= maxDiffLines {
-			content.WriteString("# ... (diff truncated)\n")
-			break
-		}
-		content.WriteString("# ")
-		content.WriteString(line)
+	// Add branch info if present
+	if parsed.branch != "" {
+		content.WriteString("# On branch ")
+		content.WriteString(parsed.branch)
 		content.WriteString("\n")
 	}
-	content.WriteString("#\n")
 
-	// Add the generated commit message (this is what the user edits)
-	content.WriteString(msg)
-	content.WriteString("\n")
+	// Add staged changes
+	if parsed.staged != "" {
+		content.WriteString("# Changes to be committed:\n")
+		content.WriteString(parsed.staged)
+		content.WriteString("\n")
+	}
 
-	// Add footer comments
-	content.WriteString("#\n")
-	content.WriteString("# -------------------------------\n")
-	content.WriteString("# DO NOT MODIFY THE LINES ABOVE THIS COMMENT\n")
-	content.WriteString("# -------------------------------\n")
+	// Add unstaged changes
+	if parsed.unstaged != "" {
+		content.WriteString("# Changes not staged for commit:\n")
+		content.WriteString(parsed.unstaged)
+		content.WriteString("\n")
+	}
+
+	// Add untracked files
+	if parsed.untracked != "" {
+		content.WriteString("# Untracked files:\n")
+		content.WriteString(parsed.untracked)
+		content.WriteString("\n")
+	}
 
 	if _, err := tmp.WriteString(content.String()); err != nil {
 		tmp.Close()
@@ -109,12 +103,91 @@ func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, erro
 		return "", err
 	}
 
+	// Print confirmation
+	fmt.Println("✓ Editor closed. Processing your changes...")
+
 	result, err := os.ReadFile(tmp.Name())
 	if err != nil {
 		return "", fmt.Errorf("reading edited file: %w", err)
 	}
 
 	return stripGitComments(string(result)), nil
+}
+
+// statusSections holds parsed git status sections
+type statusSections struct {
+	branch    string
+	staged    string
+	unstaged  string
+	untracked string
+}
+
+// parseGitStatus splits the status output into sections
+func parseGitStatus(status string) statusSections {
+	var result statusSections
+	lines := strings.Split(status, "\n")
+
+	var currentSection string
+	var branch string
+	var staged, unstaged, untracked strings.Builder
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+
+		// Check for section headers
+		if strings.HasPrefix(trimmed, "# On branch ") {
+			branch = strings.TrimPrefix(trimmed, "# On branch ")
+			currentSection = ""
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "# Changes to be committed:") {
+			currentSection = "staged"
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "# Changes not staged for commit:") {
+			currentSection = "unstaged"
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "# Untracked files:") {
+			currentSection = "untracked"
+			continue
+		}
+
+		// Add line to appropriate section
+		switch currentSection {
+		case "staged":
+			if staged.Len() > 0 {
+				staged.WriteString("\n")
+			}
+			staged.WriteString("# ")
+			staged.WriteString(line)
+		case "unstaged":
+			if unstaged.Len() > 0 {
+				unstaged.WriteString("\n")
+			}
+			unstaged.WriteString("# ")
+			unstaged.WriteString(line)
+		case "untracked":
+			if untracked.Len() > 0 {
+				untracked.WriteString("\n")
+			}
+			untracked.WriteString("# ")
+			untracked.WriteString(line)
+		}
+	}
+
+	result.branch = branch
+	result.staged = staged.String()
+	result.unstaged = unstaged.String()
+	result.untracked = untracked.String()
+
+	return result
 }
 
 // stripGitComments removes lines starting with '#' and extracts the commit message.

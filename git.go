@@ -21,9 +21,9 @@ func StagedDiff(maxLines int) (string, error) {
 
 // GitStatus returns a summary of staged, unstaged, and untracked files.
 func GitStatus() (string, error) {
-	// Get git status in short format
-	// Colors will be applied automatically if git's color config is enabled
-	out, err := run("git", "status", "-s")
+	// Get git status in verbose format for better parsing
+	// This includes branch info and section headers
+	out, err := run("git", "status")
 	if err != nil {
 		return "", fmt.Errorf("git status: %w", err)
 	}
