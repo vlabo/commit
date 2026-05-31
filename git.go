@@ -42,10 +42,35 @@ func GitStatusPorcelain() (string, error) {
 func RecentCommits(n int) (string, error) {
 	out, err := run("git", "log", fmt.Sprintf("--max-count=%d", n), "--pretty=format:%s")
 	if err != nil {
-		// Not a fatal error — might be a fresh repo with no commits yet
 		return "", nil
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// UnstagedFiles returns a list of modified/untracked file paths from porcelain v2 output.
+func UnstagedFiles(porcelain string) []string {
+	var files []string
+	for _, line := range strings.Split(porcelain, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "1 ") || strings.HasPrefix(line, "2 ") {
+			parts := strings.Fields(line)
+			if len(parts) >= 3 {
+				files = append(files, parts[len(parts)-1])
+			}
+		} else if strings.HasPrefix(line, "? ") {
+			files = append(files, strings.TrimPrefix(line, "? "))
+		}
+	}
+	return files
+}
+
+// StageAll runs `git add .` to stage all changes.
+func StageAll() error {
+	_, err := run("git", "add", ".")
+	if err != nil {
+		return fmt.Errorf("git add: %w", err)
+	}
+	return nil
 }
 
 // IsRepo checks that we're inside a git repository.

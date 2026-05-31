@@ -18,7 +18,6 @@ func main() {
 }
 
 func runApp() error {
-	// --- Flags ---
 	var (
 		flagInit    = flag.Bool("init", false, "write a starter config to ~/.config/commit-gen/config.json")
 		flagVersion = flag.Bool("version", false, "print version and exit")
@@ -44,7 +43,6 @@ func runApp() error {
 		return nil
 	}
 
-	// --- Config ---
 	cfg, err := Load()
 	if err != nil {
 		return err
@@ -53,12 +51,10 @@ func runApp() error {
 		cfg.Editor = *flagEditor
 	}
 
-	// --- Git checks ---
 	if !IsRepo() {
 		return fmt.Errorf("not inside a git repository")
 	}
 
-	// Show git status before opening editor
 	fmt.Fprintln(os.Stderr, "\nGit status:")
 	statusHuman, err := GitStatus()
 	if err != nil {
@@ -66,16 +62,36 @@ func runApp() error {
 	}
 	fmt.Fprintln(os.Stderr, statusHuman)
 
-	// Fetch porcelain status for reliable parsing
 	statusPorcelain, err := GitStatusPorcelain()
 	if err != nil {
 		return err
 	}
 
-	// Show the diff with syntax highlighting in editor
 	diff, err := StagedDiff(cfg.MaxDiffLines)
 	if err != nil {
-		return err
+		files := UnstagedFiles(statusPorcelain)
+		if len(files) == 0 {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "No staged changes found. Unstaged files:")
+		for _, f := range files {
+			fmt.Fprintf(os.Stderr, "  %s\n", f)
+		}
+		fmt.Fprint(os.Stderr, "\nStage all changes? [Y/n] ")
+		reader := bufio.NewReader(os.Stdin)
+		answer, _ := reader.ReadString('\n')
+		answer = strings.TrimSpace(strings.ToLower(answer))
+		if answer == "n" || answer == "no" {
+			return fmt.Errorf("no staged changes — aborting")
+		}
+		if err := StageAll(); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "Staged all changes.")
+		diff, err = StagedDiff(cfg.MaxDiffLines)
+		if err != nil {
+			return err
+		}
 	}
 
 	history, err := RecentCommits(cfg.HistoryCount)
@@ -83,7 +99,6 @@ func runApp() error {
 		fmt.Fprintf(os.Stderr, "warning: could not fetch commit history: %s\n", err)
 	}
 
-	// --- Generate ---
 	fmt.Fprintln(os.Stderr, "Generating commit message...")
 
 	system, user := Build(diff, history, cfg.Conventional)
@@ -99,13 +114,11 @@ func runApp() error {
 		return fmt.Errorf("model returned an empty message")
 	}
 
-	// --- Dry run / no-edit: just print ---
 	if *flagDry || *flagNoEdit {
 		fmt.Println(msg)
 		return nil
 	}
 
-	// --- Open editor for review ---
 	fmt.Fprintf(os.Stderr, "Opening %s for review...\n", cfg.Editor)
 
 	edited, err := OpenWithStatusAndMessage(cfg.Editor, msg, statusPorcelain, diff)
@@ -118,7 +131,6 @@ func runApp() error {
 		return fmt.Errorf("commit message is empty — aborting")
 	}
 
-	// --- Confirm ---
 	fmt.Fprintf(os.Stderr, "\nCommit message:\n\n%s\n\n", edited)
 	fmt.Fprint(os.Stderr, "Commit with this message? [Y/n] ")
 	reader := bufio.NewReader(os.Stdin)
@@ -129,7 +141,6 @@ func runApp() error {
 		return nil
 	}
 
-	// Write the message to a temp file for git commit
 	tmp, err := os.CreateTemp("", "commit-msg-*.txt")
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
@@ -142,7 +153,6 @@ func runApp() error {
 	}
 	tmp.Close()
 
-	// Run git commit with the message file
 	fmt.Fprintf(os.Stderr, "Running git commit with message...\n")
 	_, err = run("git", "commit", "-F", tmp.Name())
 	if err != nil {
