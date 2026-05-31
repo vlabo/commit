@@ -159,7 +159,7 @@ func stripMarkdownSections(s string) string {
 	// Find the "## Commit Message" section
 	var startIdx int = -1
 	for i, line := range lines {
-		if strings.Contains(line, "## Commit Message") {
+		if strings.TrimSpace(line) == "## Commit Message" {
 			startIdx = i + 1
 			break
 		}
@@ -170,12 +170,23 @@ func stripMarkdownSections(s string) string {
 		return stripComments(s)
 	}
 
-	// Collect lines until we hit the comment section
+	// Skip any blank lines after the header
+	for startIdx < len(lines) && strings.TrimSpace(lines[startIdx]) == "" {
+		startIdx++
+	}
+
+	// Collect lines until we hit the comment section or another section header
 	var kept []string
 	for i := startIdx; i < len(lines); i++ {
 		line := lines[i]
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "##") {
+		// Stop at comment lines (starting with #) or section headers (starting with ##)
+		if strings.HasPrefix(trimmed, "##") {
+			// This is a section header
+			break
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			// This is a comment line
 			break
 		}
 		kept = append(kept, line)
