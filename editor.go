@@ -41,38 +41,63 @@ func OpenWithMessage(editorCmd, msg string) (string, error) {
 }
 
 // OpenWithStatusAndMessage opens the editor with git status, diff, and the generated message.
-// The file is formatted to trigger syntax highlighting in most editors.
+// The file is formatted like a git commit buffer for natural syntax highlighting.
 func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, error) {
-	// Use .md extension so the editor recognizes it as markdown and applies syntax highlighting
-	tmp, err := os.CreateTemp("", "commit-gen-*.md")
+	// Use .txt extension - helix and other editors will detect git commit format
+	tmp, err := os.CreateTemp("", "commit-gen-*.txt")
 	if err != nil {
 		return "", fmt.Errorf("creating temp file: %w", err)
 	}
 	defer os.Remove(tmp.Name())
 
-	// Build content with markdown formatting for syntax highlighting
+	// Build content similar to git commit's default editor buffer
 	var content strings.Builder
 
-	// Add git status section (will be highlighted as plain text or shell in markdown)
-	content.WriteString("## Git Status\n\n")
-	content.WriteString("```\n")
-	content.WriteString(status)
-	content.WriteString("\n```\n\n")
+	// Add header
+	content.WriteString("# Please enter the commit message for your changes. Lines starting\n")
+	content.WriteString("# with '#' will be ignored, and an empty message aborts the commit.\n")
+	content.WriteString("#\n")
 
-	// Add diff section with diff syntax highlighting
-	content.WriteString("## Staged Changes\n\n")
-	content.WriteString("```diff\n")
-	content.WriteString(diff)
-	content.WriteString("\n```\n\n")
+	// Add git status section as comments
+	content.WriteString("# On branch master\n")
+	content.WriteString("# Changes to be committed:\n")
+	// Parse status and format as git does
+	statusLines := strings.Split(status, "\n")
+	for _, line := range statusLines {
+		if strings.TrimSpace(line) != "" {
+			content.WriteString("# ")
+			content.WriteString(line)
+			content.WriteString("\n")
+		}
+	}
+	content.WriteString("#\n")
 
-	// Add the commit message section - this is what will be extracted
-	content.WriteString("## Commit Message\n\n")
+	// Add diff section as comments (optional - can be large)
+	content.WriteString("# Changes to be committed:\n")
+	content.WriteString("#\n")
+	// Add a truncated version of the diff to avoid making the file too large
+	lines := strings.Split(diff, "\n")
+	maxDiffLines := 30 // Show first 30 lines of diff as comments
+	for i, line := range lines {
+		if i >= maxDiffLines {
+			content.WriteString("# ... (diff truncated)\n")
+			break
+		}
+		content.WriteString("# ")
+		content.WriteString(line)
+		content.WriteString("\n")
+	}
+	content.WriteString("#\n")
+
+	// Add the generated commit message (this is what the user edits)
 	content.WriteString(msg)
 	content.WriteString("\n")
 
-	// Add comment footer for git compatibility
-	comment := buildCommentHeader()
-	content.WriteString(comment)
+	// Add footer comments
+	content.WriteString("#\n")
+	content.WriteString("# -------------------------------\n")
+	content.WriteString("# DO NOT MODIFY THE LINES ABOVE THIS COMMENT\n")
+	content.WriteString("# -------------------------------\n")
 
 	if _, err := tmp.WriteString(content.String()); err != nil {
 		tmp.Close()
@@ -89,7 +114,27 @@ func OpenWithStatusAndMessage(editorCmd, msg, status, diff string) (string, erro
 		return "", fmt.Errorf("reading edited file: %w", err)
 	}
 
-	return stripMarkdownSections(string(result)), nil
+	return stripGitComments(string(result)), nil
+}
+
+// stripGitComments removes lines starting with '#' and extracts the commit message.
+func stripGitComments(s string) string {
+	var kept []string
+
+	for _, line := range strings.Split(s, "\n") {
+		trimmed := strings.TrimSpace(line)
+
+		// Skip comment lines
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		kept = append(kept, line)
+	}
+
+	// Trim trailing blank lines
+	result := strings.TrimRight(strings.Join(kept, "\n"), "\n ")
+	return result
 }
 
 func buildCommentHeader() string {
