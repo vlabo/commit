@@ -12,6 +12,7 @@ const version = "0.1.0"
 
 func main() {
 	if err := runApp(); err != nil {
+
 		fmt.Fprintf(os.Stderr, "error: %s\n", err)
 		os.Exit(1)
 	}
