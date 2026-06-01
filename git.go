@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // StagedDiff returns the diff of staged (cached) changes.
@@ -92,6 +93,34 @@ func run(name string, args ...string) (string, error) {
 		return "", fmt.Errorf("%s", msg)
 	}
 	return stdout.String(), nil
+}
+
+// RunWithRetry runs a git command, retrying on ref-lock race errors such as
+// "cannot lock ref 'HEAD'" caused by concurrent git processes or hooks.
+// It retries up to attempts times with a short delay. The command string is
+// re-executed each time so HEAD is re-resolved.
+func RunWithRetry(attempts int, delay time.Duration, name string, args ...string) (string, error) {
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		_, err := run(name, args...)
+		if err == nil {
+			return "", nil
+		}
+		lastErr = err
+		if !isRefLockError(err) || i == attempts-1 {
+			break
+		}
+		time.Sleep(delay)
+	}
+	return "", lastErr
+}
+
+func isRefLockError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "cannot lock ref") || strings.Contains(msg, "could not lock ref")
 }
 
 func truncateLines(s string, max int) string {

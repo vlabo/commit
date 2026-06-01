@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 const version = "0.1.0"
@@ -155,7 +156,7 @@ func runApp() error {
 	tmp.Close()
 
 	fmt.Fprintf(os.Stderr, "Running git commit with message...\n")
-	_, err = run("git", "commit", "-F", tmp.Name())
+	_, err = RunWithRetry(3, 500*time.Millisecond, "git", "commit", "-F", tmp.Name())
 	if err != nil {
 		return fmt.Errorf("git commit failed: %w", err)
 	}
