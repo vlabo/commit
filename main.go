@@ -26,6 +26,7 @@ func runApp() error {
 		flagDry     = flag.Bool("dry-run", false, "print the generated message without opening an editor")
 		flagEditor  = flag.String("editor", "", "override the editor command (e.g. \"code --wait\")")
 		flagNoEdit  = flag.Bool("no-edit", false, "skip the editor and print the message only")
+		flagPrint   = flag.Bool("print", false, "print only the commit message to stdout (no prompts, no status)")
 	)
 	flag.Usage = usage
 	flag.Parse()
@@ -57,14 +58,19 @@ func runApp() error {
 		return fmt.Errorf("not inside a git repository")
 	}
 
-	fmt.Fprintln(os.Stderr, "\nGit status:")
-	statusHuman, err := GitStatus()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(os.Stderr, statusHuman)
+	var statusHuman string
+	var statusPorcelain string
 
-	statusPorcelain, err := GitStatusPorcelain()
+	if !*flagPrint {
+		fmt.Fprintln(os.Stderr, "\nGit status:")
+		statusHuman, err = GitStatus()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, statusHuman)
+	}
+
+	statusPorcelain, err = GitStatusPorcelain()
 	if err != nil {
 		return err
 	}
@@ -75,21 +81,27 @@ func runApp() error {
 		if len(files) == 0 {
 			return err
 		}
-		fmt.Fprintln(os.Stderr, "No staged changes found. Unstaged files:")
-		for _, f := range files {
-			fmt.Fprintf(os.Stderr, "  %s\n", f)
+		if *flagPrint {
+			if err := StageAll(); err != nil {
+				return err
+			}
+		} else {
+			fmt.Fprintln(os.Stderr, "No staged changes found. Unstaged files:")
+			for _, f := range files {
+				fmt.Fprintf(os.Stderr, "  %s\n", f)
+			}
+			fmt.Fprint(os.Stderr, "\nStage all changes? [Y/n] ")
+			reader := bufio.NewReader(os.Stdin)
+			answer, _ := reader.ReadString('\n')
+			answer = strings.TrimSpace(strings.ToLower(answer))
+			if answer == "n" || answer == "no" {
+				return fmt.Errorf("no staged changes — aborting")
+			}
+			if err := StageAll(); err != nil {
+				return err
+			}
+			fmt.Fprintln(os.Stderr, "Staged all changes.")
 		}
-		fmt.Fprint(os.Stderr, "\nStage all changes? [Y/n] ")
-		reader := bufio.NewReader(os.Stdin)
-		answer, _ := reader.ReadString('\n')
-		answer = strings.TrimSpace(strings.ToLower(answer))
-		if answer == "n" || answer == "no" {
-			return fmt.Errorf("no staged changes — aborting")
-		}
-		if err := StageAll(); err != nil {
-			return err
-		}
-		fmt.Fprintln(os.Stderr, "Staged all changes.")
 		diff, err = StagedDiff(cfg.MaxDiffLines)
 		if err != nil {
 			return err
@@ -97,11 +109,13 @@ func runApp() error {
 	}
 
 	history, err := RecentCommits(cfg.HistoryCount)
-	if err != nil {
+	if err != nil && !*flagPrint {
 		fmt.Fprintf(os.Stderr, "warning: could not fetch commit history: %s\n", err)
 	}
 
-	fmt.Fprintln(os.Stderr, "Generating commit message...")
+	if !*flagPrint {
+		fmt.Fprintln(os.Stderr, "Generating commit message...")
+	}
 
 	system, user := Build(diff, history, cfg.Conventional)
 	client := New(cfg.ModelURL, cfg.APIKey, cfg.Model)
@@ -116,7 +130,7 @@ func runApp() error {
 		return fmt.Errorf("model returned an empty message")
 	}
 
-	if *flagDry || *flagNoEdit {
+	if *flagDry || *flagNoEdit || *flagPrint {
 		fmt.Println(msg)
 		return nil
 	}
@@ -184,6 +198,9 @@ Examples:
 
   # Preview message without committing:
   commit-gen --dry-run
+
+  # Print only the message (no status, no prompts):
+  commit-gen --print
 
   # Override editor for this run:
   commit-gen --editor "code --wait"
